@@ -9,6 +9,7 @@
     "build": "tsc",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],
@@ -36,6 +37,7 @@
     "@types/uuid": "^10.0.0",
     "drizzle-kit": "^0.31.10",
     "tsx": "^4.21.0",
-    "typescript": "^6.0.2"
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.10"
   }
 }
