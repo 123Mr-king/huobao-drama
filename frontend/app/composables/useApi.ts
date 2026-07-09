@@ -98,6 +98,12 @@ export const mergeAPI = {
   merge: (epId: number) => api.post(`/merge/episodes/${epId}/merge`),
   status: (epId: number) => api.get(`/merge/episodes/${epId}/merge`),
 }
+export const motionPostAPI = {
+  bgm: () => api.get<{ items: string[] }>('/motion-post/bgm'),
+  export: (epId: number, bgmUrl?: string | null) =>
+    api.post(`/motion-post/episodes/${epId}/export`, { bgm_url: bgmUrl ?? null }),
+  status: (epId: number) => api.get(`/motion-post/episodes/${epId}/status`),
+}
 export const aiConfigAPI = {
   list: (t?: string) => api.get(`/ai-configs${t ? `?service_type=${t}` : ''}`),
   create: (d: any) => api.post('/ai-configs', d),

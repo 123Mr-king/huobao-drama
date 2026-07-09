@@ -1357,6 +1357,42 @@
             </div>
           </div>
         </div>
+
+        <!-- Motion Post (图文动画导出) -->
+        <div v-if="sbs.length" class="export-split" style="margin-top:24px; border-top:1px solid var(--border); padding-top:16px">
+          <div class="export-main">
+            <template v-if="motionUrl">
+              <video :src="'/' + motionUrl" controls class="export-video" />
+              <div class="export-bar">
+                <span class="tag tag-success">图文动画已完成</span>
+                <a :href="'/' + motionUrl" download class="btn btn-primary ml-auto">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  下载图文动画
+                </a>
+              </div>
+            </template>
+            <template v-else>
+              <div class="step-empty">
+                <div class="empty-visual">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                </div>
+                <div class="empty-title">导出图文动画</div>
+                <div class="empty-desc">将 {{ composedCount }} 个已合成镜头导出为图文动画视频</div>
+                <div v-if="motionError" class="prod-error" style="margin-top:8px">{{ motionError }}</div>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:12px">
+                  <BaseSelect v-model="motionBgm" :options="motionBgmOptions" placeholder="选择 BGM" style="width:180px" />
+                  <button
+                    class="btn btn-primary"
+                    :disabled="motionStatus === 'processing' || composedCount === 0"
+                    @click="exportMotionPost"
+                  >
+                    {{ motionStatus === 'processing' ? '导出中...' : '导出图文动画' }}
+                  </button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
       </div>
 
       <div v-if="showBottomBubble" class="step-bubble">
@@ -1440,7 +1476,7 @@ import { toast } from 'vue-sonner'
 import {
   Users, MapPin, Video, ImageIcon, Layers, Mic2, FileText, FolderKanban, Clapperboard, Download,
 } from 'lucide-vue-next'
-import { dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, imageAPI, videoAPI, composeAPI, mergeAPI, gridAPI, aiConfigAPI, voicesAPI } from '~/composables/useApi'
+import { dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, imageAPI, videoAPI, composeAPI, mergeAPI, motionPostAPI, gridAPI, aiConfigAPI, voicesAPI } from '~/composables/useApi'
 import { useAgent } from '~/composables/useAgent'
 import BaseSelect from '~/components/BaseSelect.vue'
 
@@ -1464,6 +1500,14 @@ const charsVoiced = computed(() => chars.value.filter(c => c.voice_style || c.vo
 const voiceSampleCount = computed(() => chars.value.filter(c => c.voice_sample_url || c.voiceSampleUrl).length)
 const composedCount = computed(() => sbs.value.filter(s => s.composed_video_url || s.composedVideoUrl).length)
 const mergeUrl = computed(() => mergeData.value?.merged_url || mergeData.value?.mergedUrl || null)
+
+// Motion Post (图文动画导出)
+const motionBgm = ref(null)
+const motionBgmOptions = ref([{ label: '无 BGM', value: null }])
+const motionStatus = ref('')
+const motionUrl = ref('')
+const motionError = ref('')
+let motionTimer = null
 
 const scriptStep = ref(0)
 const prodTab = ref('chars')
@@ -1537,6 +1581,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleImageViewerKeydown)
+  if (motionTimer) clearInterval(motionTimer)
 })
 
 function isPendingSceneImage(id) {
@@ -2810,6 +2855,40 @@ async function doMerge() {
     }
   }, 3000)
 }
+async function exportMotionPost() {
+  motionStatus.value = 'processing'; motionUrl.value = ''; motionError.value = ''
+  try {
+    await motionPostAPI.export(epId.value, motionBgm.value)
+    toast.success('图文动画导出中...')
+    motionTimer = setInterval(async () => {
+      try {
+        const s = await motionPostAPI.status(epId.value)
+        if (!s) return
+        motionStatus.value = s.category
+        if (s.category === 'completed') {
+          motionUrl.value = s.url || ''
+          clearInterval(motionTimer)
+          toast.success('图文动画导出完成')
+        }
+        if (s.category === 'failed') {
+          clearInterval(motionTimer)
+          motionError.value = s.description || '图文动画导出失败'
+          toast.error(motionError.value)
+        }
+      } catch {}
+    }, 3000)
+  } catch (e) {
+    motionStatus.value = ''
+    toast.error(e.message)
+  }
+}
+
+async function loadBgm() {
+  try {
+    const r = await motionPostAPI.bgm()
+    motionBgmOptions.value = [{ label: '无 BGM', value: null }, ...(r.items || []).map((u) => ({ label: u.split('/').pop() || u, value: u }))]
+  } catch {}
+}
 
 async function pollComposeStatus() {
   for (let i = 0; i < 120; i++) {
@@ -2887,7 +2966,7 @@ async function loadVoices() {
 }
 
 watch([lockedAudioConfigId, audioConfigs], () => { loadVoices() }, { deep: true })
-onMounted(() => { refresh(); loadConfigs(); loadVoices() })
+onMounted(() => { refresh(); loadConfigs(); loadVoices(); loadBgm() })
 </script>
 
 <style scoped>
