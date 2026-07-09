@@ -3,6 +3,12 @@ import ffmpeg from 'fluent-ffmpeg'
 import fs from 'fs'
 import path from 'path'
 import { execSync } from 'child_process'
+import { fileURLToPath } from 'url'
+import { v4 as uuid } from 'uuid'
+import { db, schema } from '../db/index.js'
+import { eq } from 'drizzle-orm'
+import { now } from '../utils/response.js'
+import { logTaskStart, logTaskProgress, logTaskSuccess, logTaskError } from '../utils/task-logger.js'
 
 // FFmpeg shared build requires fontconfig dir to locate fonts.conf
 const ffmpegBinDir = (() => {
@@ -100,4 +106,112 @@ export async function renderSegment(args: {
       .on('error', (err) => reject(err))
       .run()
   })
+}
+
+// ---------------------------------------------------------------------------
+// orchestration: xfade concat + BGM mux + export
+// ---------------------------------------------------------------------------
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const STORAGE_ROOT = process.env.STORAGE_PATH || path.resolve(__dirname, '../../../data/static')
+const DATA_ROOT = path.resolve(__dirname, '../../../data')
+
+function toAbsPath(rel: string): string {
+  if (path.isAbsolute(rel)) return rel
+  if (rel.startsWith('static/')) return path.join(DATA_ROOT, rel)
+  return path.join(STORAGE_ROOT, rel)
+}
+
+export function listBgm(): string[] {
+  const dir = path.join(STORAGE_ROOT, 'bgm')
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir)
+    .filter(f => /\.(mp3|wav|m4a|aac)$/i.test(f))
+    .map(f => `static/bgm/${f}`)
+}
+
+async function concatWithXfade(segPaths: string[], durations: number[], outPath: string): Promise<void> {
+  if (segPaths.length === 1) { fs.copyFileSync(segPaths[0], outPath); return }
+  const offsets = computeXfadeOffsets(durations, TRANSITION)
+  const cmd = ffmpeg()
+  segPaths.forEach(p => cmd.input(p))
+  const parts: string[] = []
+  let prev = '0:v'
+  for (let i = 1; i < segPaths.length; i++) {
+    const out = i === segPaths.length - 1 ? 'vout' : `v${i}`
+    parts.push(`[${prev}][${i}:v]xfade=transition=fade:duration=${TRANSITION}:offset=${offsets[i - 1]}[${out}]`)
+    prev = out
+  }
+  await new Promise<void>((resolve, reject) => {
+    cmd.complexFilter(parts.join(';'), 'vout')
+      .outputOptions(['-c:v', 'libx264', '-preset', 'medium', '-crf', '23', '-pix_fmt', 'yuv420p', '-r', String(FPS)])
+      .output(outPath).on('end', () => resolve()).on('error', reject).run()
+  })
+}
+
+async function muxBgm(videoPath: string, bgmAbs: string, totalDur: number, outPath: string): Promise<void> {
+  const fadeStart = Math.max(0, totalDur - 2)
+  await new Promise<void>((resolve, reject) => {
+    ffmpeg(videoPath)
+      .input(bgmAbs).inputOptions(['-stream_loop', '-1'])
+      .complexFilter([`[1:a]afade=t=out:st=${fadeStart}:d=2[a]`], 'a')
+      .outputOptions(['-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-shortest', '-movflags', '+faststart'])
+      .output(outPath).on('end', () => resolve()).on('error', reject).run()
+  })
+}
+
+export async function exportMotionPost(episodeId: number, options: { bgmUrl?: string | null }): Promise<number> {
+  const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId)).all()
+  if (!ep) throw new Error('Episode not found')
+  const sbs = db.select().from(schema.storyboards)
+    .where(eq(schema.storyboards.episodeId, episodeId))
+    .orderBy(schema.storyboards.storyboardNumber).all()
+    .filter(s => !!s.composedImage)
+  if (sbs.length === 0) throw new Error('No storyboards have composed_image yet')
+
+  const ts = now()
+  const ins = db.insert(schema.assets).values({
+    dramaId: ep.dramaId, episodeId, type: 'motion_post', category: 'processing',
+    name: `图文动画 - 第${ep.episodeNumber ?? episodeId}集`, createdAt: ts, updatedAt: ts,
+  }).run()
+  const assetId = Number(ins.lastInsertRowid)
+
+  ;(async () => {
+    const tmpDir = path.join(STORAGE_ROOT, 'temp'); fs.mkdirSync(tmpDir, { recursive: true })
+    const outDir = path.join(STORAGE_ROOT, 'motion_posts'); fs.mkdirSync(outDir, { recursive: true })
+    const segPaths: string[] = []
+    try {
+      logTaskStart('MotionPostTask', 'export', { episodeId, assetId, clips: sbs.length })
+      const durations: number[] = []
+      for (let i = 0; i < sbs.length; i++) {
+        const sb = sbs[i]
+        const d = computeSegmentDuration({ duration: sb.duration, text: sb.dialogue || sb.description })
+        const seg = path.join(tmpDir, `${uuid()}.mp4`)
+        await renderSegment({ imagePath: toAbsPath(sb.composedImage!), duration: d, motion: pickMotion(sb.shotType, i), text: sb.dialogue || sb.description, outPath: seg })
+        segPaths.push(seg); durations.push(d)
+        logTaskProgress('MotionPostTask', 'segment', { assetId, index: i + 1, total: sbs.length })
+      }
+      const totalDur = durations.reduce((a, b) => a + b, 0) - (durations.length - 1) * TRANSITION
+      const silent = path.join(tmpDir, `${uuid()}.mp4`)
+      await concatWithXfade(segPaths, durations, silent)
+
+      const outFile = `${uuid()}.mp4`
+      const outAbs = path.join(outDir, outFile)
+      const bgmAbs = options.bgmUrl ? toAbsPath(options.bgmUrl) : null
+      if (bgmAbs && fs.existsSync(bgmAbs)) await muxBgm(silent, bgmAbs, totalDur, outAbs)
+      else fs.copyFileSync(silent, outAbs)
+
+      const rel = `static/motion_posts/${outFile}`
+      db.update(schema.assets).set({ url: rel, category: 'completed', updatedAt: now() }).where(eq(schema.assets.id, assetId)).run()
+      logTaskSuccess('MotionPostTask', 'export', { episodeId, assetId, output: rel })
+      try { fs.unlinkSync(silent) } catch {}
+      for (const s of segPaths) { try { fs.unlinkSync(s) } catch {} }
+    } catch (err: any) {
+      db.update(schema.assets).set({ category: 'failed', description: err.message, updatedAt: now() }).where(eq(schema.assets.id, assetId)).run()
+      logTaskError('MotionPostTask', 'export', { episodeId, assetId, error: err.message })
+      for (const s of segPaths) { try { fs.unlinkSync(s) } catch {} }
+    }
+  })()
+
+  return assetId
 }
