@@ -154,7 +154,7 @@ async function muxBgm(videoPath: string, bgmAbs: string, totalDur: number, outPa
   await new Promise<void>((resolve, reject) => {
     ffmpeg(videoPath)
       .input(bgmAbs).inputOptions(['-stream_loop', '-1'])
-      .complexFilter([`[1:a]afade=t=out:st=${fadeStart}:d=2[a]`], 'a')
+      .complexFilter([`[1:a]afade=t=out:st=${fadeStart}:d=2[a]`])
       .outputOptions(['-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-shortest', '-movflags', '+faststart'])
       .output(outPath).on('end', () => resolve()).on('error', reject).run()
   })
@@ -180,6 +180,7 @@ export async function exportMotionPost(episodeId: number, options: { bgmUrl?: st
     const tmpDir = path.join(STORAGE_ROOT, 'temp'); fs.mkdirSync(tmpDir, { recursive: true })
     const outDir = path.join(STORAGE_ROOT, 'motion_posts'); fs.mkdirSync(outDir, { recursive: true })
     const segPaths: string[] = []
+    let silent: string | null = null
     try {
       logTaskStart('MotionPostTask', 'export', { episodeId, assetId, clips: sbs.length })
       const durations: number[] = []
@@ -192,7 +193,7 @@ export async function exportMotionPost(episodeId: number, options: { bgmUrl?: st
         logTaskProgress('MotionPostTask', 'segment', { assetId, index: i + 1, total: sbs.length })
       }
       const totalDur = durations.reduce((a, b) => a + b, 0) - (durations.length - 1) * TRANSITION
-      const silent = path.join(tmpDir, `${uuid()}.mp4`)
+      silent = path.join(tmpDir, `${uuid()}.mp4`)
       await concatWithXfade(segPaths, durations, silent)
 
       const outFile = `${uuid()}.mp4`
@@ -204,11 +205,12 @@ export async function exportMotionPost(episodeId: number, options: { bgmUrl?: st
       const rel = `static/motion_posts/${outFile}`
       db.update(schema.assets).set({ url: rel, category: 'completed', updatedAt: now() }).where(eq(schema.assets.id, assetId)).run()
       logTaskSuccess('MotionPostTask', 'export', { episodeId, assetId, output: rel })
-      try { fs.unlinkSync(silent) } catch {}
+      if (silent) { try { fs.unlinkSync(silent) } catch {} }
       for (const s of segPaths) { try { fs.unlinkSync(s) } catch {} }
     } catch (err: any) {
       db.update(schema.assets).set({ category: 'failed', description: err.message, updatedAt: now() }).where(eq(schema.assets.id, assetId)).run()
       logTaskError('MotionPostTask', 'export', { episodeId, assetId, error: err.message })
+      if (silent) { try { fs.unlinkSync(silent) } catch {} }
       for (const s of segPaths) { try { fs.unlinkSync(s) } catch {} }
     }
   })()
