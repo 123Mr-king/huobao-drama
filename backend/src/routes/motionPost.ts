@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, badRequest } from '../utils/response.js'
 import { toSnakeCase } from '../utils/transform.js'
@@ -28,8 +28,9 @@ app.get('/episodes/:id/status', (c) => {
   const episodeId = Number(c.req.param('id'))
   const rows = db.select().from(schema.assets)
     .where(and(eq(schema.assets.episodeId, episodeId), eq(schema.assets.type, 'motion_post')))
+    .orderBy(desc(schema.assets.id))
     .all()
-  const latest = rows[rows.length - 1]
+  const latest = rows[0]
   return success(c, latest ? toSnakeCase(latest) : null)
 })
 
