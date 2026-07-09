@@ -13,7 +13,7 @@ import { logTaskStart, logTaskProgress, logTaskSuccess, logTaskError } from '../
 // FFmpeg shared build requires fontconfig dir to locate fonts.conf
 const ffmpegBinDir = (() => {
   try {
-    const result = execSync('which ffmpeg 2>/dev/null || where ffmpeg 2>nul', { encoding: 'utf8' }).trim().split(/\r?\n/)[0]
+    const result = execSync('which ffmpeg 2>/dev/null', { encoding: 'utf8' }).trim().split(/\r?\n/)[0]
     if (result) return path.dirname(result)
   } catch { /* ignore */ }
   return null
@@ -155,6 +155,8 @@ async function muxBgm(videoPath: string, bgmAbs: string, totalDur: number, outPa
     ffmpeg(videoPath)
       .input(bgmAbs).inputOptions(['-stream_loop', '-1'])
       .complexFilter([`[1:a]afade=t=out:st=${fadeStart}:d=2[a]`])
+      // concat & single-segment paths already produce H.264 (libx264), so -c:v copy is safe;
+      // if that ever changes, this mux must re-encode instead.
       .outputOptions(['-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-shortest', '-movflags', '+faststart'])
       .output(outPath).on('end', () => resolve()).on('error', reject).run()
   })

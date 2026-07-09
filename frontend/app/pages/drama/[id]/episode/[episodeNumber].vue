@@ -2856,12 +2856,21 @@ async function doMerge() {
   }, 3000)
 }
 async function exportMotionPost() {
+  if (motionTimer) clearInterval(motionTimer)
   motionStatus.value = 'processing'; motionUrl.value = ''; motionError.value = ''
   try {
     await motionPostAPI.export(epId.value, motionBgm.value)
     toast.success('图文动画导出中...')
+    let pollCount = 0
     motionTimer = setInterval(async () => {
       try {
+        pollCount++
+        if (pollCount > 120) {
+          clearInterval(motionTimer)
+          motionError.value = '导出超时，请稍后在素材中查看或重试'
+          toast.error(motionError.value)
+          return
+        }
         const s = await motionPostAPI.status(epId.value)
         if (!s) return
         motionStatus.value = s.category
