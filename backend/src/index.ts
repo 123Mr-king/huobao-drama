@@ -35,6 +35,7 @@ import agentConfigs from './routes/agentConfigs.js' // Agent 配置 CRUD
 import agent from './routes/agent.js'               // Agent 对话（剧本改写/提取/分镜等）
 import compose from './routes/compose.js'           // 单镜头 FFmpeg 合成
 import merge from './routes/merge.js'               // 整集拼接
+import motionPost from './routes/motionPost.js'   // 图文动画导出（纯 FFmpeg）
 import grid from './routes/grid.js'                 // 宫格图提示词/生成/切分
 import skills from './routes/skills.js'             // Skill（SKILL.md）编辑器
 import webhooks from './routes/webhooks.js'         // 外部厂商异步回调（如 Vidu）
@@ -83,6 +84,7 @@ api.route('/agent-configs', agentConfigs) // → /api/v1/agent-configs/*
 api.route('/agent', agent)                // → /api/v1/agent/*
 api.route('/compose', compose)            // → /api/v1/compose/*
 api.route('/merge', merge)                // → /api/v1/merge/*
+api.route('/motion-post', motionPost)     // → /api/v1/motion-post/*
 api.route('/grid', grid)                  // → /api/v1/grid/*
 api.route('/skills', skills)              // → /api/v1/skills/*
 api.route('/ai-voices', aiVoices)         // → /api/v1/ai-voices/*
